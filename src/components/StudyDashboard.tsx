@@ -67,6 +67,7 @@ interface StudyDashboardProps {
   settings: AppSettings;
   studentProfile: StudentProfile | null;
   friendsCount: number;
+  pendingRequestsCount?: number;
   quizTriggerCount: number;
   notebookLMTriggerCount?: number;
   onUpdateCourse: (updated: CourseSyllabus) => void;
@@ -91,6 +92,7 @@ export const StudyDashboard: React.FC<StudyDashboardProps> = ({
   settings,
   studentProfile,
   friendsCount,
+  pendingRequestsCount = 0,
   quizTriggerCount,
   notebookLMTriggerCount = 0,
   onUpdateCourse,
@@ -964,7 +966,12 @@ export const StudyDashboard: React.FC<StudyDashboardProps> = ({
             className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-300/80 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-[#e5e8f0] dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap tabular-nums cursor-pointer"
           >
             <Users className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-            Friends ({friendsCount})
+            <span>Friends ({friendsCount})</span>
+            {pendingRequestsCount > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
+                {pendingRequestsCount}
+              </span>
+            )}
           </button>
 
           <button

@@ -150,10 +150,8 @@ export interface LocalAccountRecord {
   email?: string;
   avatarInitials?: string;
   authProvider: 'google' | 'local';
-  passwordHash: string;
   profile: StudentProfile;
   activeCourseId?: string | null;
-  isLegacyMigrated?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -167,14 +165,52 @@ export interface FriendModuleSummary {
 
 export interface FriendProfile {
   id: string;
+  ownerAccountId?: string;
+  accountId?: string;
   name: string;
+  displayName?: string;
   petColor: PetColorVariant;
   currentStreak: number;
   bestStreak: number;
   overallProgressPct: number;
   modules: FriendModuleSummary[];
   addedAt: number;
-  isSample?: boolean;
+}
+
+export interface FriendRequestItem {
+  id: string;
+  direction: 'incoming' | 'outgoing';
+  fromAccountId: string;
+  fromName: string;
+  fromDisplayName: string;
+  fromPetColor: PetColorVariant;
+  fromCurrentStreak: number;
+  fromBestStreak: number;
+  toAccountId: string;
+  toName: string;
+  toDisplayName: string;
+  toPetColor: PetColorVariant;
+  toCurrentStreak: number;
+  createdAt: number;
+}
+
+export interface FriendNotification {
+  id: string;
+  accountId: string;
+  type: 'friend_request' | 'request_accepted';
+  message: string;
+  fromAccountId: string;
+  fromName: string;
+  requestId?: string;
+  read: boolean;
+  createdAt: number;
+}
+
+export interface FriendsSocialState {
+  friends: FriendProfile[];
+  incomingRequests: FriendRequestItem[];
+  outgoingRequests: FriendRequestItem[];
+  notifications: FriendNotification[];
 }
 
 export type HelpDeskActionTarget =

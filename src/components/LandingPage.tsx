@@ -34,6 +34,7 @@ interface LandingPageProps {
   recommendedSyllabi: RecommendedSyllabusItem[];
   studentProfile: StudentProfile | null;
   friendsCount: number;
+  pendingRequestsCount?: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onGetStarted: () => void;
@@ -59,6 +60,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   recommendedSyllabi,
   studentProfile,
   friendsCount,
+  pendingRequestsCount = 0,
   theme,
   onToggleTheme,
   onGetStarted,
@@ -139,9 +141,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={onOpenFriends}
-              className="transition-colors hover:text-indigo-600 dark:hover:text-indigo-400 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-indigo-600 dark:hover:text-indigo-400 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Friends
+              <span>Friends</span>
+              {pendingRequestsCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                  {pendingRequestsCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -194,10 +201,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={onOpenFriends}
-                    className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline dark:text-indigo-400 tabular-nums cursor-pointer"
+                    className="inline-flex items-center gap-1.5 font-medium text-indigo-600 hover:underline dark:text-indigo-400 tabular-nums cursor-pointer"
                   >
                     <Users className="h-3.5 w-3.5" />
-                    {friendsCount} friends
+                    <span>{friendsCount} friends</span>
+                    {pendingRequestsCount > 0 && (
+                      <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-600 px-1.5 text-[10px] font-bold text-white">
+                        {pendingRequestsCount} new
+                      </span>
+                    )}
                   </button>
                   <span aria-hidden="true" className="text-slate-400">·</span>
                   <button

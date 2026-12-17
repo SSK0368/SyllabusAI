@@ -76,13 +76,24 @@ class SyllabusAIDatabase extends Dexie {
       accounts: 'id, nicknameKey, updatedAt',
       objectiveBits: 'id, ownerAccountId, language, updatedAt',
     });
+    this.version(6).stores({
+      courses: 'id, subjectName, ownerAccountId, updatedAt',
+      notes: 'id, courseId, topicId, generatedAt',
+      videos: 'id, courseId, topicId, language, fetchedAt',
+      chats: 'id, courseId, topicId',
+      quizzes: 'id, courseId, unitId, generatedAt',
+      profile: 'id',
+      friends: 'id, ownerAccountId, name, addedAt',
+      notebooklm: 'id, courseId, partId, updatedAt',
+      accounts: 'id, nicknameKey, updatedAt',
+      objectiveBits: 'id, ownerAccountId, language, updatedAt',
+    });
   }
 }
 
 export const db = new SyllabusAIDatabase();
 
 const SETTINGS_STORAGE_KEY = 'syllabusai_settings_v1';
-const ACTIVE_COURSE_STORAGE_KEY = 'syllabusai_active_course_v1';
 
 export function loadSettings(): AppSettings {
   try {
@@ -116,16 +127,14 @@ export function saveSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
 }
 
+let inMemoryActiveCourseId: string | null = null;
+
 export function getActiveCourseId(): string | null {
-  return localStorage.getItem(ACTIVE_COURSE_STORAGE_KEY);
+  return inMemoryActiveCourseId;
 }
 
 export function setActiveCourseId(courseId: string | null): void {
-  if (courseId) {
-    localStorage.setItem(ACTIVE_COURSE_STORAGE_KEY, courseId);
-  } else {
-    localStorage.removeItem(ACTIVE_COURSE_STORAGE_KEY);
-  }
+  inMemoryActiveCourseId = courseId;
 }
 
 export async function clearCourseDerivedData(courseId: string): Promise<void> {
@@ -274,11 +283,11 @@ export async function getCoursesProgressMap(
 export async function listObjectiveBitsSessions(
   ownerAccountId?: string
 ): Promise<ObjectiveBitsSession[]> {
+  if (!ownerAccountId) return [];
   const all = await db.objectiveBits.toArray();
-  const filtered = ownerAccountId
-    ? all.filter((s) => !s.ownerAccountId || s.ownerAccountId === ownerAccountId)
-    : all;
-  return filtered.sort((a, b) => b.updatedAt - a.updatedAt);
+  return all
+    .filter((s) => s.ownerAccountId === ownerAccountId)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function saveObjectiveBitsSession(

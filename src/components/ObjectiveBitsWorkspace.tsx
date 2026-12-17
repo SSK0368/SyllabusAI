@@ -23,11 +23,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { listObjectiveBitsSessions } from '../lib/db';
 import {
-  deleteObjectiveBitsSession,
-  listObjectiveBitsSessions,
-  saveObjectiveBitsSession,
-} from '../lib/db';
+  deleteObjectiveBitsForAccount,
+  saveObjectiveBitsForAccount,
+} from '../lib/profileStorage';
 import { generateObjectiveBitsSession } from '../services/aiService';
 import type {
   AppSettings,
@@ -126,6 +126,8 @@ export const ObjectiveBitsWorkspace: React.FC<ObjectiveBitsWorkspaceProps> = ({
           if (prev && list.some((s) => s.id === prev.id)) return prev;
           return list[0];
         });
+      } else {
+        setActiveSession(null);
       }
     } finally {
       setLoadingHistory(false);
@@ -138,14 +140,19 @@ export const ObjectiveBitsWorkspace: React.FC<ObjectiveBitsWorkspaceProps> = ({
 
   const persistSessionUpdate = useCallback(
     async (updated: ObjectiveBitsSession) => {
-      setActiveSession(updated);
+      if (!accountId) return;
+      const scoped: ObjectiveBitsSession = {
+        ...updated,
+        ownerAccountId: accountId,
+      };
+      setActiveSession(scoped);
       setSessions((prev) => {
-        const next = [updated, ...prev.filter((s) => s.id !== updated.id)];
+        const next = [scoped, ...prev.filter((s) => s.id !== scoped.id)];
         return next.sort((a, b) => b.updatedAt - a.updatedAt);
       });
-      await saveObjectiveBitsSession(updated);
+      await saveObjectiveBitsForAccount(accountId, scoped);
     },
-    []
+    [accountId]
   );
 
   const handleGenerate = async (overrideInput?: string, forceDemo = false) => {
@@ -274,7 +281,8 @@ export const ObjectiveBitsWorkspace: React.FC<ObjectiveBitsWorkspaceProps> = ({
   };
 
   const handleDeleteSession = async (sessionId: string) => {
-    await deleteObjectiveBitsSession(sessionId);
+    if (!accountId) return;
+    await deleteObjectiveBitsForAccount(accountId, sessionId);
     setSessions((prev) => {
       const remaining = prev.filter((s) => s.id !== sessionId);
       if (activeSession?.id === sessionId) {

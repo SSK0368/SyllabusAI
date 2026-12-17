@@ -4,11 +4,32 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  acceptFriendRequestServer,
+  checkNicknameAvailabilityServer,
+  deleteCourseForAccountServer,
+  deleteObjectiveBitsForAccountServer,
+  getFriendsSocialStateServer,
+  getWorkspaceForAccountServer,
+  loginWithNicknamePasswordServer,
+  markFriendNotificationsReadServer,
+  registerAccountServer,
+  removeFriendForAccountServer,
+  removeFriendRequestServer,
+  revokeSessionToken,
+  sanitizeAccount,
+  saveCourseForAccountServer,
+  saveObjectiveBitsForAccountServer,
+  sendFriendRequestServer,
+  updateAccountPasswordServer,
+  updateAccountProfileAndActiveCourseServer,
+  verifySessionToken,
+} from './server/authStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const MODEL_CHAIN = [PRIMARY_MODEL, FALLBACK_MODEL] as const;
@@ -172,6 +193,244 @@ async function startServer() {
       ok: true,
       hasServerGeminiKey: Boolean(serverKey && serverKey !== 'MY_GEMINI_API_KEY'),
     });
+  });
+
+  const requireAuth = (req: Request, res: Response) => {
+    const authHeader = req.header('authorization') || '';
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (!match) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return null;
+    }
+    const verified = verifySessionToken(match[1]);
+    if (!verified.valid) {
+      res.status(401).json({ ok: false, error: 'Session expired or invalid. Please sign in again.' });
+      return null;
+    }
+    return verified;
+  };
+
+  app.get('/api/auth/check-nickname', (req: Request, res: Response) => {
+    const nickname = typeof req.query.nickname === 'string' ? req.query.nickname : '';
+    const result = checkNicknameAvailabilityServer(nickname);
+    res.json(result);
+  });
+
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      googleEmail?: string;
+      googleName?: string;
+      nickname?: string;
+      password?: string;
+      petColor?: 'indigo' | 'teal' | 'violet' | 'amber';
+    };
+    const result = registerAccountServer({
+      googleEmail: body.googleEmail ?? '',
+      googleName: body.googleName ?? '',
+      nickname: body.nickname ?? '',
+      password: body.password ?? '',
+      petColor: body.petColor,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        code: result.code,
+        error: result.message,
+      });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      token: result.token,
+      account: result.account,
+    });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      nickname?: string;
+      password?: string;
+    };
+    const result = loginWithNicknamePasswordServer(
+      body.nickname ?? '',
+      body.password ?? ''
+    );
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        code: result.code,
+        error: result.message,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      token: result.token,
+      account: result.account,
+    });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const authHeader = req.header('authorization') || '';
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (match) {
+      const verified = verifySessionToken(match[1]);
+      if (verified.valid) {
+        revokeSessionToken(verified.jti);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    res.json({ ok: true, account: sanitizeAccount(auth.account) });
+  });
+
+  app.put('/api/auth/password', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const { newPassword } = (req.body ?? {}) as { newPassword?: string };
+    const result = updateAccountPasswordServer(auth.account.id, newPassword ?? '');
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, account: result.account });
+  });
+
+  app.put('/api/auth/profile', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const body = (req.body ?? {}) as {
+      profile?: Parameters<typeof updateAccountProfileAndActiveCourseServer>[1]['profile'];
+      activeCourseId?: string | null;
+      logActivity?: boolean;
+    };
+    const updated = updateAccountProfileAndActiveCourseServer(auth.account.id, {
+      profile: body.profile,
+      activeCourseId: body.activeCourseId,
+      logActivity: Boolean(body.logActivity),
+    });
+    if (!updated) {
+      res.status(404).json({ ok: false, error: 'Account not found.' });
+      return;
+    }
+    res.json({ ok: true, account: updated });
+  });
+
+  app.get('/api/user/workspace', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const workspace = getWorkspaceForAccountServer(auth.account.id);
+    res.json({ ok: true, ...workspace });
+  });
+
+  app.put('/api/user/courses/:courseId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const course = req.body as Parameters<typeof saveCourseForAccountServer>[1];
+    if (!course || course.id !== req.params.courseId) {
+      res.status(400).json({ ok: false, error: 'Course ID mismatch.' });
+      return;
+    }
+    const result = saveCourseForAccountServer(auth.account.id, course);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, course: result.course });
+  });
+
+  app.delete('/api/user/courses/:courseId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    deleteCourseForAccountServer(auth.account.id, req.params.courseId);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/user/friends/state', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const state = getFriendsSocialStateServer(auth.account.id);
+    res.json({ ok: true, ...state });
+  });
+
+  app.post('/api/user/friends/request', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const { friendName } = (req.body ?? {}) as { friendName?: string };
+    const result = sendFriendRequestServer(auth.account.id, friendName ?? '');
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        code: result.code,
+        error: result.message,
+      });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      message: result.message,
+      targetName: result.targetName,
+      ...result.state,
+    });
+  });
+
+  app.post('/api/user/friends/requests/:requestId/accept', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const result = acceptFriendRequestServer(auth.account.id, req.params.requestId);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, message: result.message, ...result.state });
+  });
+
+  app.delete('/api/user/friends/requests/:requestId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const result = removeFriendRequestServer(auth.account.id, req.params.requestId);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({ ok: true, ...result.state });
+  });
+
+  app.post('/api/user/friends/notifications/read', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const state = markFriendNotificationsReadServer(auth.account.id);
+    res.json({ ok: true, ...state });
+  });
+
+  app.delete('/api/user/friends/:friendId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const state = removeFriendForAccountServer(auth.account.id, req.params.friendId);
+    res.json({ ok: true, ...state });
+  });
+
+  app.put('/api/user/objective-bits/:sessionId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const session = req.body as Parameters<typeof saveObjectiveBitsForAccountServer>[1];
+    if (!session?.id || session.id !== req.params.sessionId) {
+      res.status(400).json({ ok: false, error: 'Session ID mismatch.' });
+      return;
+    }
+    const saved = saveObjectiveBitsForAccountServer(auth.account.id, session);
+    res.json({ ok: true, session: saved });
+  });
+
+  app.delete('/api/user/objective-bits/:sessionId', (req: Request, res: Response) => {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    deleteObjectiveBitsForAccountServer(auth.account.id, req.params.sessionId);
+    res.json({ ok: true });
   });
 
   app.post('/api/gemini/parse-syllabus', async (req: Request, res: Response) => {

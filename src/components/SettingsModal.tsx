@@ -137,11 +137,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           {activeAccount.nickname}
                         </p>
                         <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
-                          {activeAccount.email
-                            ? activeAccount.email
-                            : activeAccount.isLegacyMigrated && !activeAccount.passwordHash
-                            ? 'Migrated local account · No password set yet'
-                            : 'Local study account'}
+                          {activeAccount.email ? activeAccount.email : 'Verified study account'}
                         </p>
                       </div>
                     </div>
@@ -157,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300/80 bg-[#f8f9fc] px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-[#dfe4ed] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 whitespace-nowrap cursor-pointer"
                         >
                           <Lock className="h-3.5 w-3.5" />
-                          {activeAccount.passwordHash ? 'Password' : 'Set Password'}
+                          Update Password
                         </button>
                       )}
                       {onSignOut && (

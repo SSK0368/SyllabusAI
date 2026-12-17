@@ -17,22 +17,26 @@ import {
 import {
   type CourseProgressSummary,
   db,
-  deleteCourseCompletely,
   getCoursesProgressMap,
   loadSettings,
   saveSettings,
   setActiveCourseId,
 } from './lib/db';
 import {
-  addFriendByName,
+  acceptFriendRequestForAccount,
+  clearLegacyLocalAuthArtifacts,
+  deleteCourseForAccount,
+  fetchFriendsSocialState,
   getCoursesForAccount,
-  initializeSessionAndMigrateLegacy,
+  hydrateWorkspaceForAccount,
+  markFriendNotificationsReadForAccount,
   recordDailyActivityOnProfile,
-  removeFriend,
-  saveStudentProfile,
-  seedDefaultFriendsIfEmpty,
+  removeFriendForAccount,
+  removeFriendRequestForAccount,
+  saveCourseForAccount,
+  sendFriendRequestForAccount,
   signOutCurrentAccount,
-  updateAccountActiveCourse,
+  syncAccountProfileAndCourse,
   updateAccountPassword,
 } from './lib/profileStorage';
 import {
@@ -45,7 +49,10 @@ import type {
   AppSettings,
   AppView,
   CourseSyllabus,
+  FriendNotification,
   FriendProfile,
+  FriendRequestItem,
+  FriendsSocialState,
   HelpDeskActionTarget,
   LocalAccountRecord,
 } from './types/syllabus';
@@ -58,6 +65,9 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [activeAccount, setActiveAccount] = useState<LocalAccountRecord | null>(null);
   const [friends, setFriends] = useState<FriendProfile[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestItem[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
+  const [friendNotifications, setFriendNotifications] = useState<FriendNotification[]>([]);
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
 
   const [view, setView] = useState<AppView>('landing');
@@ -105,7 +115,7 @@ export default function App() {
     setView('landing');
   }, []);
 
-  // Initialize session, migrate legacy local account (`ssk@369`, etc.), load courses & friends
+  // Initialize app: check Gemini key status and purge any unowned/legacy localStorage auth artifacts
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -113,24 +123,13 @@ export default function App() {
         if (mounted) setHasServerGeminiKey(res.hasServerGeminiKey);
       });
 
-      const [{ activeAccount: restored }, loadedFriends] = await Promise.all([
-        initializeSessionAndMigrateLegacy(),
-        seedDefaultFriendsIfEmpty(),
-      ]);
-
-      if (!mounted) return;
-      setFriends(loadedFriends);
-
-      if (restored) {
-        setActiveAccount(restored);
-        await loadAccountCoursesAndState(restored);
-      }
+      await clearLegacyLocalAuthArtifacts();
       if (mounted) setAuthReady(true);
     })();
     return () => {
       mounted = false;
     };
-  }, [loadAccountCoursesAndState]);
+  }, []);
 
   const refreshSavedCourses = useCallback(async () => {
     if (!activeAccount) {
@@ -162,28 +161,80 @@ export default function App() {
     handleSaveSettings({ ...settings, theme: nextTheme });
   };
 
+  const applySocialState = useCallback((state: FriendsSocialState) => {
+    setFriends(state.friends);
+    setIncomingRequests(state.incomingRequests);
+    setOutgoingRequests(state.outgoingRequests);
+    setFriendNotifications(state.notifications);
+  }, []);
+
+  const refreshFriendsSocial = useCallback(async () => {
+    if (!activeAccount) return;
+    const state = await fetchFriendsSocialState(activeAccount.id);
+    if (state) {
+      applySocialState(state);
+    }
+  }, [activeAccount, applySocialState]);
+
+  useEffect(() => {
+    if (!activeAccount) return;
+    const timer = window.setInterval(() => {
+      void refreshFriendsSocial();
+    }, 10000);
+    const onFocus = () => {
+      void refreshFriendsSocial();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [activeAccount, refreshFriendsSocial]);
+
   const handleAuthenticated = async (account: LocalAccountRecord, isNewAccount: boolean) => {
     setActiveAccount(account);
-    const list = await seedDefaultFriendsIfEmpty();
-    setFriends(list);
+    setActiveCourse(null);
+    setDraftCourse(null);
+    setActiveTopicTitle(undefined);
+    setActiveCourseId(null);
 
     if (isNewAccount) {
+      await hydrateWorkspaceForAccount(account).catch(() => undefined);
+      setFriends([]);
+      setIncomingRequests([]);
+      setOutgoingRequests([]);
+      setFriendNotifications([]);
       setSavedCourses([]);
       setProgressMap({});
-      setActiveCourse(null);
-      setActiveCourseId(null);
       setView('landing');
     } else {
+      const workspace = await hydrateWorkspaceForAccount(account).catch(() => ({
+        courses: [] as CourseSyllabus[],
+        friends: [] as FriendProfile[],
+        incomingRequests: [] as FriendRequestItem[],
+        outgoingRequests: [] as FriendRequestItem[],
+        notifications: [] as FriendNotification[],
+        objectiveBits: [],
+      }));
+      setFriends(workspace.friends);
+      setIncomingRequests(workspace.incomingRequests);
+      setOutgoingRequests(workspace.outgoingRequests);
+      setFriendNotifications(workspace.notifications);
       await loadAccountCoursesAndState(account);
     }
   };
 
   const handleSignOut = () => {
-    signOutCurrentAccount();
+    void signOutCurrentAccount();
     setActiveAccount(null);
     setActiveCourse(null);
     setDraftCourse(null);
+    setActiveTopicTitle(undefined);
     setSavedCourses([]);
+    setFriends([]);
+    setIncomingRequests([]);
+    setOutgoingRequests([]);
+    setFriendNotifications([]);
     setProgressMap({});
     setActiveCourseId(null);
     setSettingsOpen(false);
@@ -193,7 +244,7 @@ export default function App() {
 
   const handleUpdateAccountPassword = async (newPassword: string) => {
     if (!activeAccount) return;
-    const updated = await updateAccountPassword(activeAccount.id, newPassword);
+    const updated = await updateAccountPassword(newPassword);
     if (updated) {
       setActiveAccount(updated);
     }
@@ -208,18 +259,19 @@ export default function App() {
       updatedProfile.activeDates.length !== activeAccount.profile.activeDates.length
     ) {
       setActiveAccount((prev) => (prev ? { ...prev, profile: updatedProfile } : prev));
-      await saveStudentProfile(updatedProfile);
+      await syncAccountProfileAndCourse({ profile: updatedProfile, logActivity: true });
     }
   }, [activeAccount]);
 
   const handleLaunchRecommended = async (recommendedId?: string) => {
-    const rec = createRecommendedCourse(recommendedId, activeAccount?.id);
+    if (!activeAccount) return;
+    const rec = createRecommendedCourse(recommendedId, activeAccount.id);
     setSearchBoostTick((t) => t + 1);
     const existing = await db.courses.get(rec.id);
-    const courseToOpen = existing ?? rec;
-    if (!existing) {
-      await db.courses.put(rec);
-    }
+    const courseToOpen =
+      existing && existing.ownerAccountId === activeAccount.id
+        ? existing
+        : await saveCourseForAccount(activeAccount.id, rec);
 
     if (!settings.geminiApiKey && !hasServerGeminiKey && !settings.demoMode) {
       handleSaveSettings({ ...settings, demoMode: true });
@@ -228,75 +280,100 @@ export default function App() {
     await refreshSavedCourses();
     setActiveCourse(courseToOpen);
     setActiveCourseId(courseToOpen.id);
-    if (activeAccount) {
-      setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: courseToOpen.id } : prev));
-      await updateAccountActiveCourse(activeAccount.id, courseToOpen.id);
-    }
+    setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: courseToOpen.id } : prev));
+    await syncAccountProfileAndCourse({ activeCourseId: courseToOpen.id });
     setView('dashboard');
   };
 
-  const handleAddFriend = async (name: string): Promise<FriendProfile> => {
-    const added = await addFriendByName(name);
-    const list = await db.friends.toArray();
-    setFriends(list.sort((a, b) => b.currentStreak - a.currentStreak));
-    return added;
+  const handleSendFriendRequest = async (friendName: string) => {
+    if (!activeAccount) {
+      return { ok: false, error: 'Sign in required to send friend requests.' };
+    }
+    const res = await sendFriendRequestForAccount(activeAccount.id, friendName);
+    if (res.ok) {
+      applySocialState(res.state);
+      return { ok: true, message: res.message };
+    }
+    return { ok: false, error: res.error };
+  };
+
+  const handleAcceptFriendRequest = async (requestId: string) => {
+    if (!activeAccount) {
+      return { ok: false, error: 'Sign in required.' };
+    }
+    const res = await acceptFriendRequestForAccount(activeAccount.id, requestId);
+    if (res.ok) {
+      applySocialState(res.state);
+      return { ok: true, message: res.message };
+    }
+    return { ok: false, error: res.error };
+  };
+
+  const handleRemoveFriendRequest = async (requestId: string) => {
+    if (!activeAccount) return;
+    const state = await removeFriendRequestForAccount(activeAccount.id, requestId);
+    if (state) applySocialState(state);
   };
 
   const handleRemoveFriend = async (friendId: string) => {
-    await removeFriend(friendId);
-    const list = await db.friends.toArray();
-    setFriends(list.sort((a, b) => b.currentStreak - a.currentStreak));
+    if (!activeAccount) return;
+    const state = await removeFriendForAccount(activeAccount.id, friendId);
+    if (state) applySocialState(state);
+  };
+
+  const handleMarkFriendNotificationsRead = async () => {
+    if (!activeAccount) return;
+    const state = await markFriendNotificationsReadForAccount(activeAccount.id);
+    if (state) applySocialState(state);
   };
 
   const handleConfirmVerifiedCourse = async (verified: CourseSyllabus) => {
-    const scopedCourse: CourseSyllabus = {
+    if (!activeAccount) return;
+    const scopedCourse = await saveCourseForAccount(activeAccount.id, {
       ...verified,
-      ownerAccountId: activeAccount?.id,
-    };
-    await db.courses.put(scopedCourse);
+      ownerAccountId: activeAccount.id,
+    });
     await refreshSavedCourses();
     setActiveCourse(scopedCourse);
     setActiveCourseId(scopedCourse.id);
-    if (activeAccount) {
-      setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: scopedCourse.id } : prev));
-      await updateAccountActiveCourse(activeAccount.id, scopedCourse.id);
-    }
+    setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: scopedCourse.id } : prev));
+    await syncAccountProfileAndCourse({ activeCourseId: scopedCourse.id });
     setDraftCourse(null);
     setView('dashboard');
   };
 
   const handleUpdateActiveCourse = async (updated: CourseSyllabus) => {
-    const scopedUpdated: CourseSyllabus = {
+    if (!activeAccount) return;
+    const scopedUpdated = await saveCourseForAccount(activeAccount.id, {
       ...updated,
-      ownerAccountId: updated.ownerAccountId ?? activeAccount?.id,
-    };
+      ownerAccountId: activeAccount.id,
+    });
     setActiveCourse(scopedUpdated);
-    await db.courses.put(scopedUpdated);
     await refreshSavedCourses();
   };
 
   const handleResumeCourse = async (courseId: string) => {
+    if (!activeAccount) return;
     const found = await db.courses.get(courseId);
-    if (!found) return;
+    if (!found || found.ownerAccountId !== activeAccount.id) return;
     if (courseId.startsWith('rec-course-')) {
       incrementRecommendedSearchCount(courseId.replace(/^rec-course-/, '').replace(/::.*$/, ''));
       setSearchBoostTick((t) => t + 1);
     }
     setActiveCourse(found);
     setActiveCourseId(found.id);
-    if (activeAccount) {
-      setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: found.id } : prev));
-      await updateAccountActiveCourse(activeAccount.id, found.id);
-    }
+    setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: found.id } : prev));
+    await syncAccountProfileAndCourse({ activeCourseId: found.id });
     setView('dashboard');
   };
 
   const handleDeleteCourse = async (courseId: string) => {
-    await deleteCourseCompletely(courseId);
-    if (activeAccount?.activeCourseId === courseId) {
+    if (!activeAccount) return;
+    await deleteCourseForAccount(activeAccount.id, courseId);
+    if (activeAccount.activeCourseId === courseId) {
       setActiveCourseId(null);
       setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: null } : prev));
-      await updateAccountActiveCourse(activeAccount.id, null);
+      await syncAccountProfileAndCourse({ activeCourseId: null });
     }
     if (activeCourse?.id === courseId) {
       setActiveCourse(null);
@@ -308,7 +385,7 @@ export default function App() {
     setActiveCourseId(null);
     if (activeAccount) {
       setActiveAccount((prev) => (prev ? { ...prev, activeCourseId: null } : prev));
-      void updateAccountActiveCourse(activeAccount.id, null);
+      void syncAccountProfileAndCourse({ activeCourseId: null });
     }
     refreshProgressMap();
     setView('landing');
@@ -380,6 +457,7 @@ export default function App() {
           recommendedSyllabi={recommendedSyllabi}
           studentProfile={studentProfile}
           friendsCount={friends.length}
+          pendingRequestsCount={incomingRequests.length}
           theme={settings.theme}
           onToggleTheme={handleToggleTheme}
           onGetStarted={() => setView('setup')}
@@ -424,6 +502,7 @@ export default function App() {
           settings={settings}
           studentProfile={studentProfile}
           friendsCount={friends.length}
+          pendingRequestsCount={incomingRequests.length}
           quizTriggerCount={quizTriggerCount}
           notebookLMTriggerCount={notebookLMTriggerCount}
           onUpdateCourse={handleUpdateActiveCourse}
@@ -509,8 +588,15 @@ export default function App() {
         onClose={() => setFriendsModalOpen(false)}
         profile={studentProfile}
         friends={friends}
-        onAddFriend={handleAddFriend}
+        incomingRequests={incomingRequests}
+        outgoingRequests={outgoingRequests}
+        notifications={friendNotifications}
+        onSendFriendRequest={handleSendFriendRequest}
+        onAcceptRequest={handleAcceptFriendRequest}
+        onRemoveRequest={handleRemoveFriendRequest}
         onRemoveFriend={handleRemoveFriend}
+        onMarkNotificationsRead={handleMarkFriendNotificationsRead}
+        onRefreshSocial={refreshFriendsSocial}
       />
 
       <SettingsModal

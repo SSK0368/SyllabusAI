@@ -20,7 +20,6 @@ import {
   evaluatePasswordStrength,
   getInitials,
   isNicknameAvailable,
-  listSavedAccounts,
   registerGoogleAccount,
   signInWithNicknamePassword,
   validateNickname,
@@ -59,17 +58,6 @@ const GoogleLogoSvg: React.FC<{ className?: string }> = ({ className = 'h-4 w-4'
   </svg>
 );
 
-const QUICK_GOOGLE_ACCOUNTS = [
-  {
-    name: 'Krishna Sai',
-    email: 'tsskrishna0369@gmail.com',
-  },
-  {
-    name: 'Campus Student',
-    email: 'student.campus@gmail.com',
-  },
-];
-
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   theme,
   onToggleTheme,
@@ -78,15 +66,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [activeTab, setActiveTab] = useState<OnboardingTab>('new');
   const [newStep, setNewStep] = useState<NewJoinerStep>('google');
 
-  // Saved accounts on device (for quick sign-in hints & availability checks)
-  const [savedAccounts, setSavedAccounts] = useState<LocalAccountRecord[]>([]);
-
-  // Google account state (Step 1 -> Step 2)
+  // Google account state (Step 1 -> Step 2) — strictly entered by the active user
   const [googleEmail, setGoogleEmail] = useState('');
   const [googleName, setGoogleName] = useState('');
   const [customGoogleEmail, setCustomGoogleEmail] = useState('');
   const [customGoogleName, setCustomGoogleName] = useState('');
-  const [showCustomGoogleForm, setShowCustomGoogleForm] = useState(false);
   const [googleVerifying, setGoogleVerifying] = useState(false);
   const [googlePickerError, setGooglePickerError] = useState('');
 
@@ -104,15 +88,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState<{
     message: string;
-    code?: 'NOT_FOUND' | 'BAD_PASSWORD' | 'NEEDS_PASSWORD_SETUP';
+    code?: 'INVALID_CREDENTIALS';
   } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-
-  useEffect(() => {
-    listSavedAccounts().then((list) => {
-      setSavedAccounts(list);
-    });
-  }, []);
 
   const nicknameValidation = useMemo(() => validateNickname(nickname), [nickname]);
   const passwordStrength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
@@ -140,8 +118,12 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   }, [activeTab, newStep]);
 
   const handleConfirmGoogleSelection = (name: string, email: string) => {
-    const cleanEmail = email.trim();
-    const cleanName = name.trim() || cleanEmail.split('@')[0] || 'Student';
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+    if (!cleanName || cleanName.length < 2) {
+      setGooglePickerError('Enter your full name (at least 2 characters).');
+      return;
+    }
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setGooglePickerError('Enter a valid Google email address.');
       return;
@@ -151,19 +133,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     window.setTimeout(() => {
       setGoogleEmail(cleanEmail);
       setGoogleName(cleanName);
-      if (!nickname) {
-        const suggested = cleanEmail
-          .split('@')[0]
-          .replace(/[^a-zA-Z0-9._-]/g, '')
-          .slice(0, 16);
-        if (suggested.length >= 3) {
-          setNickname(suggested);
-        }
-      }
       setGoogleVerifying(false);
-      setShowCustomGoogleForm(false);
       setNewStep('profile');
-    }, 360);
+    }, 220);
   };
 
   const handleCreateAccount = async (e: React.FormEvent) => {
@@ -206,8 +178,12 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     e.preventDefault();
     setLoginError(null);
 
-    if (!loginNickname.trim()) {
-      setLoginError({ message: 'Enter your nickname to sign in.' });
+    if (!loginNickname.trim() || !loginPassword) {
+      setLoginError({
+        code: 'INVALID_CREDENTIALS',
+        message:
+          'Account not found or invalid password. Please check your credentials or join as a New Joiner.',
+      });
       return;
     }
 
@@ -375,7 +351,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setShowCustomGoogleForm(false);
                           setGooglePickerError('');
                           setNewStep('google');
                         }}
@@ -392,10 +367,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
                     <div>
                       <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-50">
-                        Choose a Google account
+                        Enter your Google account
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-                        to continue to SyllabusAI
+                        Sign in with your own name and Google email address to continue to SyllabusAI.
                       </p>
                     </div>
 
@@ -405,39 +380,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                         <p className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                           Confirming Google account...
                         </p>
-                      </div>
-                    ) : !showCustomGoogleForm ? (
-                      <div className="space-y-2.5">
-                        {QUICK_GOOGLE_ACCOUNTS.map((acct) => (
-                          <button
-                            key={acct.email}
-                            type="button"
-                            onClick={() => handleConfirmGoogleSelection(acct.name, acct.email)}
-                            className="flex w-full items-center gap-3 rounded-xl border border-slate-300/75 bg-[#f8f9fc]/90 px-3.5 py-2.5 text-left transition-all duration-150 hover:border-indigo-400 hover:bg-[#eef1f7] dark:border-zinc-800 dark:bg-[#0d0d10]/90 dark:hover:border-indigo-500/60 dark:hover:bg-[#17171d] cursor-pointer"
-                          >
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
-                              {getInitials(acct.name)}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                                {acct.name}
-                              </p>
-                              <p className="truncate text-xs text-slate-500 dark:text-zinc-400">
-                                {acct.email}
-                              </p>
-                            </div>
-                            <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-                          </button>
-                        ))}
-
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomGoogleForm(true)}
-                          className="flex w-full items-center gap-3 rounded-xl border border-dashed border-slate-300/90 bg-transparent px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-400 hover:bg-[#e8ebf2]/60 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-indigo-500/60 dark:hover:bg-zinc-900/60 cursor-pointer"
-                        >
-                          <Mail className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                          <span>Use another Google email</span>
-                        </button>
                       </div>
                     ) : (
                       <form
@@ -458,9 +400,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                             id="google-custom-name"
                             type="text"
                             autoFocus
+                            required
                             value={customGoogleName}
-                            onChange={(e) => setCustomGoogleName(e.target.value)}
-                            placeholder="e.g., Sai Krishna"
+                            onChange={(e) => {
+                              setCustomGoogleName(e.target.value);
+                              setGooglePickerError('');
+                            }}
+                            placeholder="Enter your full name"
                             className="w-full rounded-xl border border-slate-300/80 bg-[#e8ebf2]/90 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-[#f8f9fc] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-[#0d0d10]"
                           />
                         </div>
@@ -471,15 +417,22 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           >
                             Google Email
                           </label>
-                          <input
-                            id="google-custom-email"
-                            type="email"
-                            required
-                            value={customGoogleEmail}
-                            onChange={(e) => setCustomGoogleEmail(e.target.value)}
-                            placeholder="name@gmail.com"
-                            className="w-full rounded-xl border border-slate-300/80 bg-[#e8ebf2]/90 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-[#f8f9fc] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-[#0d0d10]"
-                          />
+                          <div className="relative">
+                            <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+                            <input
+                              id="google-custom-email"
+                              type="email"
+                              required
+                              autoComplete="email"
+                              value={customGoogleEmail}
+                              onChange={(e) => {
+                                setCustomGoogleEmail(e.target.value);
+                                setGooglePickerError('');
+                              }}
+                              placeholder="you@gmail.com"
+                              className="w-full rounded-xl border border-slate-300/80 bg-[#e8ebf2]/90 py-2.5 pr-3.5 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-[#f8f9fc] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-[#0d0d10]"
+                            />
+                          </div>
                         </div>
 
                         {googlePickerError && (
@@ -489,20 +442,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                           </p>
                         )}
 
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowCustomGoogleForm(false);
-                              setGooglePickerError('');
-                            }}
-                            className="rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-[#e5e8f0] dark:text-zinc-400 dark:hover:bg-zinc-800 cursor-pointer"
-                          >
-                            Choose preset
-                          </button>
+                        <div className="flex items-center justify-end gap-2 pt-1">
                           <button
                             type="submit"
-                            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
                           >
                             Confirm Google Account
                             <ArrowRight className="h-3.5 w-3.5" />
@@ -572,7 +515,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                             setNickname(e.target.value);
                             setRegisterError('');
                           }}
-                          placeholder="e.g., ssk@369"
+                          placeholder="e.g., alex_study"
                           className="w-full rounded-xl border border-slate-300/80 bg-[#e8ebf2]/90 py-2.5 pr-4 pl-10 text-sm font-medium text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:bg-[#f8f9fc] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-[#0d0d10]"
                         />
                       </div>
@@ -751,7 +694,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                         setLoginNickname(e.target.value);
                         setLoginError(null);
                       }}
-                      placeholder="e.g., ssk@369"
+                      placeholder="e.g., alex_study"
                       className="w-full rounded-xl border border-slate-300/80 bg-[#e8ebf2]/90 py-2.5 pr-4 pl-10 text-sm font-medium text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:bg-[#f8f9fc] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-800 dark:bg-[#09090b] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:bg-[#0d0d10]"
                     />
                   </div>
@@ -789,7 +732,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Friendly Inline Error */}
+                {/* Inline Error */}
                 {loginError && (
                   <div
                     role="alert"
@@ -799,7 +742,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>{loginError.message}</span>
                     </div>
-                    {loginError.code === 'NOT_FOUND' && (
+                    {loginError.code === 'INVALID_CREDENTIALS' && (
                       <button
                         type="button"
                         onClick={() => handleSwitchTab('new')}
@@ -819,7 +762,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   {signingIn ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Signing in...
+                      Verifying account...
                     </>
                   ) : (
                     <>
@@ -828,34 +771,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     </>
                   )}
                 </button>
-
-                {/* Quick-fill saved local nicknames on this device */}
-                {savedAccounts.length > 0 && (
-                  <div className="border-t border-slate-300/65 pt-3 dark:border-zinc-800/80">
-                    <p className="mb-1.5 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      Saved on this device:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {savedAccounts.slice(0, 4).map((acc) => (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          onClick={() => {
-                            setLoginNickname(acc.nickname);
-                            setLoginError(null);
-                          }}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors cursor-pointer ${
-                            loginNickname.trim().toLowerCase() === acc.nicknameKey
-                              ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-300'
-                              : 'border-slate-300/75 bg-[#e8ebf2]/85 text-slate-700 hover:border-indigo-300 dark:border-zinc-800 dark:bg-[#09090b]/85 dark:text-zinc-300 dark:hover:border-zinc-700'
-                          }`}
-                        >
-                          <span>{acc.nickname}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </motion.form>
             )}
           </AnimatePresence>
