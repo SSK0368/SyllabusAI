@@ -1,0 +1,6 @@
+{
+  "name": "SyllabusAI",
+  "description": "An AI-powered college study companion that transforms your university syllabus and reference books into structured notes, solved problems, quizzes, and curated language-matched video lectures.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
